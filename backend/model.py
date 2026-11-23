@@ -67,7 +67,7 @@ MATURE_ESTATES = {
     "ANG MO KIO", "BEDOK", "BISHAN", "BUKIT MERAH", "BUKIT TIMAH",
     "CENTRAL AREA", "CLEMENTI", "GEYLANG", "KALLANG/WHAMPOA",
     "MARINE PARADE", "PASIR RIS", "QUEENSTOWN", "SERANGOON",
-    "TAO PAYOH", "TOA PAYOH",
+    "TAMPINES", "TOA PAYOH",
 }
 
 # ── Flat type encoding (label encoding from nb02) ─────────────────────────────
@@ -84,7 +84,7 @@ FLAT_TYPE_MAP = {
 
 # ── CBD coordinates (Raffles Place) ──────────────────────────────────────────
 
-CBD_LAT = 1.2847
+CBD_LAT = 1.2830
 CBD_LON = 103.8511
 
 # ── Feature names (must match nb07 training order exactly) ───────────────────
