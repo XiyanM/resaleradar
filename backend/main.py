@@ -3,8 +3,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.schemas import PredictRequest, PredictResponse
 from backend.model import predict
 from backend.market import get_market_data
+from backend.geocode import router as geocode_router
 
 app = FastAPI(title="ResaleRadar API")
+app.include_router(geocode_router)
 
 app.add_middleware(
     CORSMiddleware,
