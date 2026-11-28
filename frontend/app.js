@@ -143,11 +143,13 @@ function remainingLease(leaseStart, txYear) {
 }
 
 async function geocodeAddress(address) {
-  const url = `https://www.onemap.gov.sg/api/common/elastic/search?searchVal=${encodeURIComponent(
-    address
-  )}&returnGeom=Y&getAddrDetails=Y&pageNum=1`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error("OneMap request failed");
+  const res = await fetch(
+    `${API_BASE}/geocode?q=${encodeURIComponent(address)}`
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Address lookup failed");
+  }
   const data = await res.json();
   if (!data.results || data.results.length === 0) {
     throw new Error(
@@ -668,7 +670,12 @@ function renderExplorerCharts(townMedians, trendLabels, trendValues) {
         mode: "lines",
         x: trendLabels,
         y: trendValues,
-        line: { color: CHART.teal, width: 2.5, shape: "spline", smoothing: 0.6 },
+        line: {
+          color: CHART.teal,
+          width: 2.5,
+          shape: "spline",
+          smoothing: 0.6,
+        },
         hovertemplate: "<b>%{x}</b><br>SGD %{y:,.0f}<extra></extra>",
         hoverlabel: HOVER_LABEL,
       },
@@ -704,7 +711,8 @@ function renderExplorerCharts(townMedians, trendLabels, trendValues) {
 // and the link for the section in view is marked (wayfinding).
 function initNav() {
   const nav = document.getElementById("nav");
-  const onScroll = () => nav.classList.toggle("is-scrolled", window.scrollY > 8);
+  const onScroll = () =>
+    nav.classList.toggle("is-scrolled", window.scrollY > 8);
   onScroll();
   window.addEventListener("scroll", onScroll, { passive: true });
 
