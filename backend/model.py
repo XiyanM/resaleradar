@@ -9,6 +9,7 @@ import xgboost as xgb
 import shap
 from sklearn.isotonic import IsotonicRegression
 
+from backend.blocks import BLOCK_KEY, REQUIRED_COLUMNS, build_block_profiles
 from backend.schemas import TOWNS, FLAT_MODELS
 
 # ── Paths ────────────────────────────────────────────────────────────────────
@@ -50,16 +51,27 @@ _malls    = pd.read_csv(DATA_DIR / "malls_geocoded.csv")
 _buses    = pd.read_csv(DATA_DIR / "bus_stops.csv")
 _expy     = pd.read_csv(DATA_DIR / "expressway_coords.csv")
 
-# ── Block-town lookup (for town inference from lat/lon) ───────────────────────
+# ── Block lookups: town inference and block profiles ─────────────────────────
+# One read of the transactions snapshot feeds both. The frame is dropped
+# afterwards; only the per-block summaries stay in memory.
+_transactions = pd.read_csv(BASE_DIR / "data" / "raw" / "hdb_resale_transactions.csv",
+                            usecols=REQUIRED_COLUMNS + ["town"])
 _block_town = pd.read_csv(DATA_DIR / "geocoded_addresses.csv").merge(
-    pd.read_csv(BASE_DIR / "data" / "raw" / "hdb_resale_transactions.csv",
-                usecols=["block", "street_name", "town"]).drop_duplicates(subset=["block", "street_name"]),
-    on=["block", "street_name"],
+    _transactions[BLOCK_KEY + ["town"]].drop_duplicates(subset=BLOCK_KEY),
+    on=BLOCK_KEY,
     how="left"
 )
+_block_profiles = build_block_profiles(_transactions)
+del _transactions
+
 _block_town_lats = _block_town["latitude"].values
 _block_town_lons = _block_town["longitude"].values
 _block_town_towns = _block_town["town"].values
+_block_town_numbers = _block_town["block"].astype(str).str.upper().values
+
+# Max distance between the geocoded point and a same-numbered block. Both come
+# from OneMap's search, so a real match is ~0 m; this only absorbs small drift.
+BLOCK_MATCH_MAX_M = 150.0
 
 # ── Mature estates ────────────────────────────────────────────────────────────
 
@@ -123,6 +135,35 @@ def _infer_town(lat: float, lon: float) -> str:
     """Return the HDB town of the nearest geocoded block to the given coordinates."""
     dists = _haversine(lat, lon, _block_town_lats, _block_town_lons)
     return str(_block_town_towns[dists.argmin()])
+
+
+def find_block_profile(lat: float, lon: float, blk: str) -> dict | None:
+    """
+    Return the resale-history profile of block `blk` at (lat, lon), or None.
+
+    Only blocks numbered `blk` (case-insensitive) are considered; of those the
+    nearest wins, if it is within BLOCK_MATCH_MAX_M. Matching on the number
+    keeps neighbouring blocks apart (138A vs 138B), and taking the nearest
+    keeps same-numbered blocks on nearby streets apart (17 Tiong Bahru Rd vs
+    17 Seng Poh Rd, 38 m).
+    """
+    idx = np.flatnonzero(_block_town_numbers == blk.strip().upper())
+    if len(idx) == 0:
+        return None
+    dists_m = _haversine(lat, lon, _block_town_lats[idx], _block_town_lons[idx]) * 1000
+    nearest = int(dists_m.argmin())
+    if dists_m[nearest] > BLOCK_MATCH_MAX_M:
+        return None
+    row = _block_town.iloc[idx[nearest]]
+    profile = _block_profiles.get((row["block"], row["street_name"]))
+    if profile is None:
+        return None
+    return {
+        "block": str(row["block"]),
+        "street_name": str(row["street_name"]),
+        "distance_m": round(float(dists_m[nearest]), 1),
+        **profile,
+    }
 
 # ── Geo feature computation ───────────────────────────────────────────────────
 

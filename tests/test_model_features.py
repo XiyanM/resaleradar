@@ -82,6 +82,72 @@ class TestInferTown:
         assert model._infer_town(1.20, 104.10) in set(TOWNS)
 
 
+# ── find_block_profile ────────────────────────────────────────────────────────
+
+def _coords(block, street):
+    bt = model._block_town
+    row = bt[(bt["block"].astype(str) == block) & (bt["street_name"] == street)].iloc[0]
+    return float(row["latitude"]), float(row["longitude"])
+
+
+def _north(lat, lon, metres):
+    return lat + metres / 111_195, lon
+
+
+class TestFindBlockProfile:
+    def test_every_block_matches_itself_at_its_own_coordinates(self):
+        bt = model._block_town
+        for blk, street, lat, lon in bt[["block", "street_name", "latitude", "longitude"]].itertuples(index=False):
+            p = model.find_block_profile(lat, lon, str(blk))
+            assert p is not None, (blk, street)
+            assert (p["block"], p["street_name"]) == (str(blk), street)
+
+    @pytest.mark.parametrize("block,street,other_street", [
+        ("17", "TIONG BAHRU RD", "SENG POH RD"),    # 38 m apart
+        ("17", "SENG POH RD", "TIONG BAHRU RD"),
+        ("28", "JLN BT MERAH", "HOY FATT RD"),      # 58 m apart
+        ("28", "HOY FATT RD", "JLN BT MERAH"),
+    ])
+    def test_same_number_on_nearby_street_picks_nearest(self, block, street, other_street):
+        p = model.find_block_profile(*_coords(block, street), block)
+        assert p["street_name"] == street
+
+    def test_block_number_separates_neighbours(self):
+        # 138A-D Yuan Ching Rd sit ~55 m apart; the number decides.
+        lat, lon = _coords("138B", "YUAN CHING RD")
+        assert model.find_block_profile(lat, lon, "138A")["block"] == "138A"
+        assert model.find_block_profile(lat, lon, "138B")["block"] == "138B"
+
+    def test_identical_coordinates_separated_by_number(self):
+        lat, lon = _coords("1", "BEACH RD")
+        assert model.find_block_profile(lat, lon, "3")["block"] == "3"
+        assert model.find_block_profile(lat, lon, "1")["block"] == "1"
+
+    def test_profile_contents(self):
+        p = model.find_block_profile(*_coords("138B", "YUAN CHING RD"), "138B")
+        assert p["distance_m"] == pytest.approx(0.0, abs=0.1)
+        assert p["lease_commence_date"] == 2014
+        assert [(c["flat_model"], c["floor_area_sqm"]) for c in p["flat_types"]["4 ROOM"]] == [
+            ("DBSS", 91.0), ("DBSS", 89.0),
+        ]
+
+    def test_case_and_whitespace_insensitive(self):
+        lat, lon = _coords("138B", "YUAN CHING RD")
+        assert model.find_block_profile(lat, lon, " 138b ")["block"] == "138B"
+
+    def test_wrong_number_at_right_place_is_none(self):
+        assert model.find_block_profile(*AMK_406, "999Z") is None
+
+    def test_within_max_distance_matches(self):
+        p = model.find_block_profile(*_north(*AMK_406, 100), "406")
+        assert p["street_name"] == "ANG MO KIO AVE 10"
+        assert p["distance_m"] == pytest.approx(100, abs=1)
+
+    def test_beyond_max_distance_is_none(self):
+        # No other block 406 is within 200 m of this point.
+        assert model.find_block_profile(*_north(*AMK_406, 200), "406") is None
+
+
 # ── _compute_geo_features ────────────────────────────────────────────────────
 
 class TestComputeGeoFeatures:

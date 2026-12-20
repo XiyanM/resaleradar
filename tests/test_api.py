@@ -57,6 +57,43 @@ class TestPredict:
         assert client.get("/predict").status_code == 405
 
 
+AMK_406 = {"lat": 1.36200453938712, "lon": 103.853879910407}   # Blk 406 Ang Mo Kio Ave 10
+
+
+class TestBlockProfile:
+    def test_match(self, client):
+        r = client.get("/block-profile", params={**AMK_406, "blk": "406"})
+        assert r.status_code == 200
+        body = r.json()
+        assert (body["block"], body["street_name"]) == ("406", "ANG MO KIO AVE 10")
+        assert set(body) == {"block", "street_name", "distance_m",
+                             "lease_commence_date", "lease_commence_dates", "flat_types"}
+        assert body["flat_types"]
+
+    def test_no_match_is_404_with_detail(self, client):
+        r = client.get("/block-profile", params={**AMK_406, "blk": "999z"})
+        assert r.status_code == 404
+        assert "999Z" in r.json()["detail"]
+
+    @pytest.mark.parametrize("missing", ["lat", "lon", "blk"])
+    def test_missing_param_is_422(self, client, missing):
+        params = {k: v for k, v in {**AMK_406, "blk": "406"}.items() if k != missing}
+        assert client.get("/block-profile", params=params).status_code == 422
+
+    @pytest.mark.parametrize("params", [
+        {"lat": "north", "lon": 103.85, "blk": "406"},
+        {"lat": 91, "lon": 103.85, "blk": "406"},
+        {"lat": 1.36, "lon": 103.85, "blk": ""},
+        {"lat": 1.36, "lon": 103.85, "blk": "X" * 11},
+    ])
+    def test_invalid_param_is_422(self, client, params):
+        assert client.get("/block-profile", params=params).status_code == 422
+
+    def test_cors_allows_production_origin(self, client):
+        r = client.get("/block-profile", params={**AMK_406, "blk": "406"}, headers={"Origin": PROD_ORIGIN})
+        assert r.headers.get("access-control-allow-origin") == PROD_ORIGIN
+
+
 class TestMarketData:
     def test_success(self, client, monkeypatch):
         payload = {"town_medians": {"Bedok": 1}, "trend_labels": [], "trend_values": [],
