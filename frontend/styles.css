@@ -537,10 +537,6 @@ select:focus {
   animation: breathe 1.8s ease-in-out infinite;
 }
 
-.field-hint.is-match {
-  color: var(--teal-deep);
-}
-
 .field-hint.is-error {
   color: var(--red);
 }

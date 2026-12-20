@@ -271,7 +271,7 @@ function applyPlace(query, place) {
   renderCombos();
 
   if (profile) {
-    setAddressHint(`Blk ${profile.block} ${toTitleCase(profile.street_name)}`, "is-match");
+    setAddressHint(ADDRESS_HINT, "");
   } else if (place.profileFailed) {
     setAddressHint("Couldn't load this block's history. Enter the details below.", "");
   } else {
