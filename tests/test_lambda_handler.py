@@ -2,6 +2,7 @@
 import io
 import json
 import urllib.error
+from email.message import Message
 
 import pytest
 
@@ -14,12 +15,12 @@ class FakeResponse(io.BytesIO):
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
-        return False
+    def __exit__(self, *exc) -> None:
+        return None
 
 
 def _http_error(code):
-    return urllib.error.HTTPError("https://x", code, "err", {}, None)
+    return urllib.error.HTTPError("https://x", code, "err", Message(), None)
 
 
 @pytest.fixture(autouse=True)

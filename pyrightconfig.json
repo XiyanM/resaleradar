@@ -1,0 +1,3 @@
+{
+  "extraPaths": ["lambda/refresh_data"]
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "ask": [
+      "Bash(aws *)",
+      "Bash(docker *)",
+      "Bash(*test_local_features.py*)",
+      "Bash(*test_local.py*)",
+      "Bash(*test_local_retrain.py*)"
+    ],
+    "deny": [
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(aws s3 rm *)",
+      "Bash(aws s3 rb *)",
+      "Bash(aws iam *)",
+      "Bash(aws lambda delete-function *)",
+      "Bash(aws ecr batch-delete-image *)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(**/.aws/**)"
+    ]
+  }
+}
