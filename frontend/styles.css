@@ -532,6 +532,71 @@ select:focus {
   color: var(--ink-2);
 }
 
+/* address lookup status, coloured by outcome */
+.field-hint.is-loading {
+  animation: breathe 1.8s ease-in-out infinite;
+}
+
+.field-hint.is-match {
+  color: var(--teal-deep);
+}
+
+.field-hint.is-error {
+  color: var(--red);
+}
+
+/* a value filled from resale history: settled, not an open field */
+input[readonly] {
+  background-color: transparent;
+  cursor: default;
+}
+
+input[readonly]:focus {
+  border-color: var(--hairline);
+  box-shadow: none;
+}
+
+/* inline text action; the padding widens the hit area without moving text */
+.link-btn {
+  margin: -0.35rem -0.25rem;
+  padding: 0.35rem 0.25rem;
+  font: inherit;
+  font-weight: 500;
+  color: var(--teal-deep);
+  background: none;
+  border: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: opacity 0.2s ease-out;
+}
+
+.link-btn:active {
+  opacity: 0.55;
+  transition-duration: 0s;
+}
+
+@media (hover: hover) {
+  .link-btn:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
+/* the model/area picker arrives once the block is known */
+#combo-group:not(.hidden) {
+  animation: rise 0.45s var(--spring) backwards;
+}
+
+/* when one field of a pair is hidden, the other takes the full row */
+.form-row:has(> .form-group.hidden) {
+  grid-template-columns: 1fr;
+}
+
+.form-row:has(> .form-group.hidden) .form-group label {
+  min-height: 0; /* nothing beside it to align with */
+}
+
 .error-msg {
   font-size: 0.9375rem;
   line-height: 1.4;
@@ -676,6 +741,19 @@ select:focus {
   color: var(--ink);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+/* "Not sure": which layout the price assumes */
+.result-note {
+  margin-top: 0.6rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.result-note strong {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .crossing-warning {
@@ -1275,13 +1353,15 @@ input[type="range"]:focus-visible {
 
   #results:not(.hidden) > *,
   #results:not(.hidden) > .result-price-block,
+  #combo-group:not(.hidden),
   .error-msg,
   .pin {
     animation: fade-in 0.25s linear backwards;
     animation-delay: 0s;
   }
 
-  .chart-status:not(.chart-status-error) {
+  .chart-status:not(.chart-status-error),
+  .field-hint.is-loading {
     animation: none;
   }
 

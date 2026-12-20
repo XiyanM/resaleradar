@@ -26,8 +26,27 @@ const FLAT_MODELS = [
   "3Gen",
 ];
 
+const FLAT_TYPES = [
+  ["1 ROOM", "1 Room"],
+  ["2 ROOM", "2 Room"],
+  ["3 ROOM", "3 Room"],
+  ["4 ROOM", "4 Room"],
+  ["5 ROOM", "5 Room"],
+  ["EXECUTIVE", "Executive"],
+  ["MULTI-GENERATION", "Multi-generation"],
+];
+
+const ADDRESS_HINT = "HDB block address only — no unit number needed";
+const MAX_COMBOS = 5; // layouts listed per flat type; covers 99% of blocks
+
+// Block auto-fill: the address's resale history pre-fills the form.
+const block = { query: null, place: null }; // address the form was filled for
+const lookups = new Map(); // normalised address -> Promise of { lat, lon, blk, profile }
+const autofilled = new Set(); // ids of fields whose value came from a profile
+
 let lastPrediction = null;
 let lastPayload = null;
+let lastAssumption = null; // layout "Not sure" assumed for the last prediction
 let leafletMap = null;
 let flatMarker = null;
 let currentCPI = 102.858; // fallback until /market-data loads
@@ -156,36 +175,331 @@ async function geocodeAddress(address) {
       'Address not found. Try a more specific address, e.g. "123 Ang Mo Kio Ave 3".'
     );
   }
-  const top = data.results[0];
+  // Prefer a result that is a numbered block: its BLK_NO finds the profile.
+  const hasBlock = (r) => r.BLK_NO && r.BLK_NO !== "NIL";
+  const top = data.results.find(hasBlock) || data.results[0];
   return {
     lat: parseFloat(top.LATITUDE),
     lon: parseFloat(top.LONGITUDE),
+    blk: hasBlock(top) ? top.BLK_NO : null,
   };
 }
 
+// Resolves to the block's profile, or null when it has no resale history.
+// Throws on other failures so the caller can say the lookup failed.
+async function fetchBlockProfile(lat, lon, blk) {
+  if (!blk) return null;
+  const params = new URLSearchParams({ lat, lon, blk });
+  const res = await fetch(`${API_BASE}/block-profile?${params}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Server error ${res.status}`);
+  return res.json();
+}
+
+function normaliseAddress(address) {
+  return address.trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+// One lookup per address, shared by the field's change handler and Predict.
+// Auto-fill is a convenience: a failed profile fetch never blocks a prediction.
+function lookupAddress(query) {
+  if (!lookups.has(query)) {
+    const lookup = geocodeAddress(query).then(async (place) => {
+      try {
+        return { ...place, profile: await fetchBlockProfile(place.lat, place.lon, place.blk) };
+      } catch (err) {
+        console.warn("Block profile lookup failed:", err.message);
+        lookups.delete(query); // try again next time
+        return { ...place, profile: null, profileFailed: true };
+      }
+    });
+    lookup.catch(() => lookups.delete(query));
+    lookups.set(query, lookup);
+  }
+  return lookups.get(query);
+}
+
+function isCurrentAddress(query) {
+  return normaliseAddress(document.getElementById("address").value) === query;
+}
+
+// Look up the address in the field and fill the form from its block.
+// Returns { lat, lon, blk, profile }; throws if the address can't be found.
+async function commitAddress() {
+  const query = normaliseAddress(document.getElementById("address").value);
+  if (!query) {
+    resetBlock();
+    return null;
+  }
+  if (query === block.query) return block.place;
+
+  setAddressHint("Looking up this block…", "is-loading");
+  let place;
+  try {
+    place = await lookupAddress(query);
+  } catch (err) {
+    if (isCurrentAddress(query)) setAddressHint(err.message, "is-error");
+    throw err;
+  }
+  // The address may have changed while this lookup was in flight.
+  if (isCurrentAddress(query) && query !== block.query) applyPlace(query, place);
+  return place;
+}
+
+function applyPlace(query, place) {
+  clearAutofilled();
+  block.query = query;
+  block.place = place;
+  const profile = place.profile;
+  renderFlatTypeOptions(profile);
+
+  if (profile) {
+    // Fill only empty fields: never overwrite what the user typed.
+    const lease = document.getElementById("lease_start");
+    if (!lease.value) {
+      lease.value = profile.lease_commence_date;
+      autofilled.add("lease_start");
+    }
+    const flatType = document.getElementById("flat_type");
+    const types = Object.keys(profile.flat_types);
+    if (types.length === 1 && !flatType.value) {
+      flatType.value = types[0];
+      autofilled.add("flat_type");
+    }
+  }
+  renderLease();
+  renderCombos();
+
+  if (profile) {
+    setAddressHint(`Blk ${profile.block} ${toTitleCase(profile.street_name)}`, "is-match");
+  } else if (place.profileFailed) {
+    setAddressHint("Couldn't load this block's history. Enter the details below.", "");
+  } else {
+    setAddressHint("No resale history for this block. Enter the details below.", "");
+  }
+}
+
+function resetBlock() {
+  clearAutofilled();
+  block.query = null;
+  block.place = null;
+  renderFlatTypeOptions(null);
+  renderLease();
+  renderCombos();
+  setAddressHint(ADDRESS_HINT, "");
+}
+
+function setAddressHint(text, state) {
+  const hint = document.getElementById("address-hint");
+  hint.textContent = text;
+  hint.className = `field-hint ${state}`.trim();
+}
+
+// Empty the fields a profile filled (all of them, or just `ids`).
+function clearAutofilled(ids = [...autofilled]) {
+  ids.forEach((id) => {
+    if (!autofilled.delete(id)) return;
+    document.getElementById(id).value = "";
+  });
+}
+
+// Flat types sold in the block come first; every type stays selectable,
+// since a block's history can miss a type it contains.
+function renderFlatTypeOptions(profile) {
+  const select = document.getElementById("flat_type");
+  const current = select.value;
+  const option = ([value, label]) => new Option(label, value);
+  const sold = profile ? FLAT_TYPES.filter(([v]) => v in profile.flat_types) : [];
+
+  select.replaceChildren(new Option("Select type", ""));
+  if (sold.length && sold.length < FLAT_TYPES.length) {
+    const group = (label, types) => {
+      const el = document.createElement("optgroup");
+      el.label = label;
+      el.append(...types.map(option));
+      return el;
+    };
+    const others = FLAT_TYPES.filter(([v]) => !(v in profile.flat_types));
+    select.append(group("Sold in this block", sold), group("Other types", others));
+  } else {
+    select.append(...FLAT_TYPES.map(option));
+  }
+  select.value = current;
+}
+
+function renderLease() {
+  const lease = document.getElementById("lease_start");
+  const hint = document.getElementById("lease-hint");
+  const profile = block.place?.profile;
+  const locked = autofilled.has("lease_start");
+  lease.readOnly = locked;
+
+  if (profile && locked) {
+    const others = profile.lease_commence_dates.filter(
+      (y) => y !== profile.lease_commence_date
+    );
+    const also = others.length ? ` (also recorded: ${others.join(", ")})` : "";
+    hint.innerHTML = `From past resales${also}. <button type="button" class="link-btn" id="lease-edit">Edit</button>`;
+  } else if (profile && lease.value && Number(lease.value) !== profile.lease_commence_date) {
+    hint.textContent = `Past resales in this block show ${profile.lease_commence_date}.`;
+  } else {
+    hint.classList.add("hidden");
+    return;
+  }
+  hint.classList.remove("hidden");
+}
+
+function unlockLease() {
+  autofilled.delete("lease_start");
+  renderLease();
+  const lease = document.getElementById("lease_start");
+  lease.focus();
+  lease.select();
+}
+
+// The block's (model, area) combinations for the chosen flat type.
+function currentCombos() {
+  const profile = block.place?.profile;
+  const type = document.getElementById("flat_type").value;
+  return profile?.flat_types[type]?.slice(0, MAX_COMBOS) ?? [];
+}
+
+function comboLabel(c) {
+  return `${c.flat_model} · ${c.floor_area_sqm} sqm`;
+}
+
+function renderCombos() {
+  const group = document.getElementById("combo-group");
+  const select = document.getElementById("combo");
+  // Model and area filled for another flat type no longer apply.
+  clearAutofilled(["flat_model", "floor_area"]);
+
+  const combos = currentCombos();
+  if (!combos.length) {
+    group.classList.add("hidden");
+    setManualFieldsVisible(true);
+    return;
+  }
+
+  select.replaceChildren(
+    ...combos.map((c, i) => new Option(`${comboLabel(c)} (${c.count} sold)`, String(i)))
+  );
+  if (combos.length > 1) select.append(new Option("Not sure — use the most common", "unsure"));
+  select.append(new Option("Other — enter manually", "other"));
+
+  // Keep model and area the user typed; otherwise one choice is a given,
+  // and with several the honest default is the range.
+  const typed =
+    document.getElementById("flat_model").value &&
+    document.getElementById("floor_area").value;
+  select.value = typed ? "other" : combos.length > 1 ? "unsure" : "0";
+  group.classList.remove("hidden");
+  applyCombo();
+}
+
+// Copy the chosen combination into the model and area fields, which
+// buildPayload reads. "Not sure" fills the most common one.
+function applyCombo() {
+  const value = document.getElementById("combo").value;
+  if (value === "other") {
+    setManualFieldsVisible(true);
+    return;
+  }
+  const combo = currentCombos()[value === "unsure" ? 0 : Number(value)];
+  document.getElementById("flat_model").value = combo.flat_model;
+  document.getElementById("floor_area").value = combo.floor_area_sqm;
+  autofilled.add("flat_model");
+  autofilled.add("floor_area");
+  setManualFieldsVisible(false);
+}
+
+function setManualFieldsVisible(visible) {
+  document.getElementById("flat-model-group").classList.toggle("hidden", !visible);
+  document.getElementById("floor-area-group").classList.toggle("hidden", !visible);
+}
+
+// With "Not sure", the most common combination the prediction assumes
+// (plus its flat type, for the note under the price); otherwise null.
+function assumedCombo() {
+  const group = document.getElementById("combo-group");
+  const unsure =
+    !group.classList.contains("hidden") &&
+    document.getElementById("combo").value === "unsure";
+  if (!unsure) return null;
+  return { ...currentCombos()[0], flat_type: document.getElementById("flat_type").value };
+}
+
+// "Change" under the price: take the user to the layout picker.
+function focusLayoutPicker() {
+  const combo = document.getElementById("combo");
+  combo.scrollIntoView({ block: "center" });
+  combo.focus({ preventScroll: true });
+}
+
+function initBlockLookup() {
+  const address = document.getElementById("address");
+  const commit = () => commitAddress().catch(() => {}); // the hint shows errors
+  address.addEventListener("change", commit);
+  address.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commit();
+    }
+  });
+  // A stale "filled from" line is misleading once the address is edited.
+  address.addEventListener("input", () => {
+    if (block.query && !isCurrentAddress(block.query)) setAddressHint(ADDRESS_HINT, "");
+  });
+
+  // Editing a filled value makes it the user's own.
+  document.getElementById("lease_start").addEventListener("input", () => {
+    autofilled.delete("lease_start");
+    renderLease();
+  });
+  document.getElementById("lease-hint").addEventListener("click", (e) => {
+    if (e.target.id === "lease-edit") unlockLease();
+  });
+  document.getElementById("flat_type").addEventListener("change", () => {
+    autofilled.delete("flat_type");
+    renderCombos();
+  });
+  document.getElementById("combo").addEventListener("change", applyCombo);
+  document.getElementById("result-note").addEventListener("click", (e) => {
+    if (e.target.id === "change-layout") focusLayoutPicker();
+  });
+  document.getElementById("flat_model").addEventListener("change", () =>
+    autofilled.delete("flat_model")
+  );
+  document.getElementById("floor_area").addEventListener("input", () =>
+    autofilled.delete("floor_area")
+  );
+}
+
+// Checks run in form order, so the first missing field named is the
+// highest one on the page (the flat type decides which fields show below it).
 function buildPayload(lat, lon) {
-  const txMonth = document.getElementById("transaction_month").value;
-  if (!txMonth) throw new Error("Transaction month is required.");
-  const [txYear, txMonthNum] = txMonth.split("-").map(Number);
+  const flat_type = document.getElementById("flat_type").value;
+  if (!flat_type) throw new Error("Flat type is required.");
 
-  const leaseStart = parseInt(document.getElementById("lease_start").value, 10);
-  if (isNaN(leaseStart))
-    throw new Error("Lease commencement year is required.");
-
-  const storeyRange = document.getElementById("storey").value;
-  if (!storeyRange) throw new Error("Storey range is required.");
-  const storey_midpoint = storeyMidpoint(storeyRange);
+  const flat_model = document.getElementById("flat_model").value;
+  if (!flat_model) throw new Error("Flat model is required.");
 
   const floor_area_sqm = parseFloat(
     document.getElementById("floor_area").value
   );
   if (isNaN(floor_area_sqm)) throw new Error("Floor area is required.");
 
-  const flat_type = document.getElementById("flat_type").value;
-  if (!flat_type) throw new Error("Flat type is required.");
+  const storeyRange = document.getElementById("storey").value;
+  if (!storeyRange) throw new Error("Storey range is required.");
+  const storey_midpoint = storeyMidpoint(storeyRange);
 
-  const flat_model = document.getElementById("flat_model").value;
-  if (!flat_model) throw new Error("Flat model is required.");
+  const leaseStart = parseInt(document.getElementById("lease_start").value, 10);
+  if (isNaN(leaseStart))
+    throw new Error("Lease commencement year is required.");
+
+  const txMonth = document.getElementById("transaction_month").value;
+  if (!txMonth) throw new Error("Transaction month is required.");
+  const [txYear, txMonthNum] = txMonth.split("-").map(Number);
 
   const remaining_lease_years = remainingLease(leaseStart, txYear);
   if (remaining_lease_years < 0 || remaining_lease_years > 99) {
@@ -460,11 +774,13 @@ async function runPrediction(overridePayload = null) {
     } else {
       const address = document.getElementById("address").value.trim();
       if (!address) throw new Error("Address is required.");
-      const coords = await geocodeAddress(address);
-      lat = coords.lat;
-      lon = coords.lon;
+      // Reuses the lookup the address field started, and fills the form first.
+      const place = await commitAddress();
+      lat = place.lat;
+      lon = place.lon;
       payload = buildPayload(lat, lon);
       lastPayload = payload;
+      lastAssumption = assumedCombo();
     }
 
     const res = await fetch(`${API_BASE}/predict`, {
@@ -491,6 +807,29 @@ async function runPrediction(overridePayload = null) {
   }
 }
 
+// Under the price, say which layout "Not sure" assumed, while the prediction
+// still uses it (moving the floor-area slider changes the assumption).
+function renderAssumption(payload) {
+  const note = document.getElementById("result-note");
+  const a = lastAssumption;
+  const holds =
+    a && payload.flat_model === a.flat_model && payload.floor_area_sqm === a.floor_area_sqm;
+  note.classList.toggle("hidden", !holds);
+  if (!holds) return;
+
+  const layout = document.createElement("strong");
+  layout.textContent = comboLabel(a);
+  const change = document.createElement("button");
+  change.type = "button";
+  change.className = "link-btn";
+  change.id = "change-layout";
+  change.textContent = "Change";
+  const type = a.flat_type.toLowerCase().replace(" ", "-"); // "4 ROOM" -> "4-room"
+  note.replaceChildren(
+    "Assumes ", layout, `, the most common ${type} layout in this block. Different layout? `, change
+  );
+}
+
 function displayResults(data, lat, lon, payload) {
   const factor = currentCPI / baseCPI;
   const price = Math.round(data.predicted_price * factor);
@@ -507,6 +846,8 @@ function displayResults(data, lat, lon, payload) {
   ).innerHTML = `80% confidence interval: <strong>SGD ${lower.toLocaleString(
     "en-SG"
   )}</strong> — <strong>SGD ${upper.toLocaleString("en-SG")}</strong>`;
+
+  renderAssumption(payload);
 
   const warn = document.getElementById("crossing-warning");
   data.quantile_crossing
@@ -744,6 +1085,7 @@ function initSliders() {
 
 document.addEventListener("DOMContentLoaded", () => {
   initDropdowns();
+  initBlockLookup();
   initNav();
   initSliders();
   fetchMarketData();

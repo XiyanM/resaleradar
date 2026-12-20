@@ -49,8 +49,8 @@
         <div class="section-header fade-up">
           <h2>Price predictor</h2>
           <p class="section-sub">
-            Enter the flat details below. Geocoding happens in your browser;
-            feature computation and prediction happen on the server.
+            Start with the block address: we fill in what past resales of
+            that block show, and you check the rest.
           </p>
         </div>
 
@@ -65,7 +65,7 @@
                 placeholder="e.g. 123 Ang Mo Kio Ave 3"
                 autocomplete="off"
               />
-              <span class="field-hint"
+              <span class="field-hint" id="address-hint" aria-live="polite"
                 >HDB block address only — no unit number needed</span
               >
             </div>
@@ -84,7 +84,16 @@
               </select>
             </div>
 
-            <div class="form-group">
+            <!-- Shown when the block's resale history covers the chosen flat type -->
+            <div class="form-group hidden" id="combo-group">
+              <label for="combo">Flat model and floor area</label>
+              <select id="combo"></select>
+              <span class="field-hint"
+                >From past resales in this block, most common first</span
+              >
+            </div>
+
+            <div class="form-group" id="flat-model-group">
               <label for="flat_model">Flat model</label>
               <select id="flat_model">
                 <option value="">Select model</option>
@@ -92,7 +101,7 @@
             </div>
 
             <div class="form-row">
-              <div class="form-group">
+              <div class="form-group" id="floor-area-group">
                 <label for="floor_area">Floor area (sqm)</label>
                 <input
                   type="number"
@@ -137,6 +146,7 @@
                   min="1960"
                   max="2026"
                 />
+                <span class="field-hint hidden" id="lease-hint"></span>
               </div>
               <div class="form-group">
                 <label for="transaction_month">Transaction month</label>
@@ -208,6 +218,7 @@
                 <span class="result-label">Estimated price (current SGD)</span>
                 <div class="result-price" id="result-price">—</div>
                 <div class="result-interval" id="result-interval"></div>
+                <div class="result-note hidden" id="result-note"></div>
                 <div id="crossing-warning" class="crossing-warning hidden">
                   Low confidence — this flat type is underrepresented in
                   training data.
